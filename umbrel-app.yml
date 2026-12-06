@@ -1,0 +1,16 @@
+manifestVersion: 1
+id: personaloslab-workspace
+name: Personal OS Workspace
+category: Development
+tagline: Din egen arbetsyta – första testet
+version: "0.1.0"
+port: 4000
+description: >-
+  En minimal lokal arbetsyta för att testa installation av en egen app i Umbrel.
+developer: Personal OS Lab
+submitter: Personal OS Lab
+icon: https://svgur.com/i/mvA.svg
+dependencies: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""

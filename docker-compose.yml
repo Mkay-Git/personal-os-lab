@@ -1,0 +1,23 @@
+version: "3.7"
+services:
+  app_proxy:
+    environment:
+      APP_HOST: personaloslab-workspace_server_1
+      APP_PORT: 3000
+  server:
+    image: python:3.13-alpine
+    user: "1000:1000"
+    init: true
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        mkdir -p /tmp/personal-os
+        cat > /tmp/personal-os/index.html <<'HTML'
+        <!doctype html>
+        <html lang="sv"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Personal OS Lab</title>
+        <style>
+        *{box-sizing:border-box}body{margin:0;background:#11141a;color:#eef1f7;font:16px system-ui}main{max-width:760px;margin:12vh auto;padding:24px}small{color:#9ba9be;letter-spacing:.14em}h1{font-size:clamp(34px,6vw,58px);letter-spacing:-.05em;margin:12px 0}p{color:#b4c0d0;line-height:1.6}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:30px 0}.tile{background:#1d2330;border:1px solid #30394a;border-radius:14px;padding:20px}footer{color:#a7d6bc;font-size:14px}</style>
+        <main><small>PERSONAL OS / LAB 0.1</small><h1>Din arbetsyta.</h1><p>En egen app, installerad på din server. Detta är ett tekniskt test, inte det slutliga gränssnittet.</p><div class="grid"><div class="tile">Projekt</div><div class="tile">Dokument</div><div class="tile">Verktyg</div></div><footer>Ingen AI-API · Inga personliga data · Lokal testmiljö</footer></main></html>
+        HTML
+        exec python -m http.server 3000 --bind 0.0.0.0 --directory /tmp/personal-os
