@@ -1,0 +1,20 @@
+manifestVersion: 1
+id: personaloslab-desk
+name: Personal OS Desk
+category: Development
+tagline: Funktionell arbetsyta med beständig lagring
+version: "0.2.0"
+port: 4001
+description: >-
+  Skapa projekt, uppgifter och anteckningar med lokal SQLite-lagring och JSON-export. Endast fiktiva labbdata.
+developer: Personal OS Lab
+submitter: Personal OS Lab
+icon: https://svgur.com/i/mvA.svg
+website: https://github.com/Mkay-Git/personal-os-lab
+support: https://github.com/Mkay-Git/personal-os-lab
+gallery: []
+releaseNotes: "First functional data prototype"
+dependencies: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""

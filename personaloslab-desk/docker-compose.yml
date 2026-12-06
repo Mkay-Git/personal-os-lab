@@ -1,0 +1,110 @@
+version: "3.7"
+services:
+  app_proxy:
+    environment:
+      APP_HOST: personaloslab-desk_server_1
+      APP_PORT: 3000
+  server:
+    image: python:3.13-alpine
+    user: "1000:1000"
+    init: true
+    restart: on-failure
+    volumes:
+      - ${APP_DATA_DIR}/data:/data
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        set -e
+        cat > /tmp/pos-server.py <<'PYAPP'
+        import os, sqlite3, secrets, json, html, re
+        from contextlib import contextmanager
+        from datetime import datetime, timezone
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from urllib.parse import parse_qs, urlsplit
+        from pathlib import Path
+
+        DB = Path(os.environ.get('POS_DB', '/data/workspace.sqlite3'))
+        TOKEN = secrets.token_urlsafe(32)
+
+        def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
+        def esc(s): return html.escape(str(s), quote=True)
+        @contextmanager
+        def db():
+            c = sqlite3.connect(DB, timeout=10)
+            c.row_factory = sqlite3.Row
+            c.execute('PRAGMA foreign_keys=ON')
+            try:
+                with c: yield c
+            finally: c.close()
+
+        def init():
+            os.umask(0o077)
+            DB.parent.mkdir(parents=True, exist_ok=True)
+            with db() as c:
+                c.executescript('''CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY, title TEXT NOT NULL, created TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('task','note')), title TEXT NOT NULL, project_id INTEGER REFERENCES projects(id), done INTEGER NOT NULL DEFAULT 0 CHECK(done IN (0,1)), created TEXT NOT NULL);''')
+
+        def state():
+            with db() as c:
+                return {'schema_version':1,'projects':[dict(x) for x in c.execute('SELECT * FROM projects ORDER BY id')], 'entries':[dict(x) for x in c.execute('SELECT * FROM entries ORDER BY id DESC')]}
+
+        CSS='''*{box-sizing:border-box}body{margin:0;color:#e5e9f1;background:#10131a;font:15px/1.5 system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:36px 24px}header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}small,.muted{color:#9aa8bb}h1{font-size:clamp(30px,5vw,46px);letter-spacing:-.05em;margin:8px 0}h2{font-size:18px;margin:0 0 15px}p{margin:8px 0}.eyebrow{font-size:11px;font-weight:700;letter-spacing:.16em;color:#a8b4cf}.layout{display:grid;grid-template-columns: minmax(0,1.35fr) minmax(0,1fr);gap:18px;margin-top:24px}.card{background:#191f2a;border:1px solid #2c3546;border-radius:16px;padding:20px;margin-bottom:16px}label{display:block;color:#aebbd0;font-size:13px;margin:10px 0 5px}input,select,textarea,button,a.action{font:inherit;border:1px solid #394459;border-radius:9px;padding:10px 12px;color:#e8edf7;background:#111720}input,select,textarea{width:100%}textarea{resize:vertical;min-height:84px}button,a.action{cursor:pointer;display:inline-block;text-decoration:none;background:#d3dfff;color:#152239;font-weight:650;border:0}form>button{margin-top:12px}button.secondary,a.action{background:#263145;color:#e4ebf9;border:1px solid #394459}.item{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid #2b3444;overflow-wrap:anywhere}.item form{margin:0;flex-shrink:0}.item form button{margin:0;padding:7px 10px;font-size:12px}.done{text-decoration:line-through;color:#9aa8bb}.note{white-space:pre-wrap;overflow-wrap:anywhere}.count{font-size:12px;color:#a3b2cc}.project{display:inline-block;padding:6px 10px;margin:3px 4px 3px 0;background:#293448;border-radius:8px;overflow-wrap:anywhere;max-width:100%}.warning{font-size:12px;color:#b8c5d9;margin-top:20px}@media(max-width:720px){main{padding:24px 14px}.layout{grid-template-columns:1fr;gap:0}.card{padding:16px}}'''
+
+        def page():
+            s=state(); names={p['id']:p['title'] for p in s['projects']}
+            token=f'<input type="hidden" name="csrf" value="{TOKEN}">'
+            options='<option value="">Inget projekt / Inkorg</option>'+''.join(f'<option value="{i}">{esc(n)}</option>' for i,n in names.items())
+            tasks=[e for e in s['entries'] if e['kind']=='task']; notes=[e for e in s['entries'] if e['kind']=='note']
+            def label(e): return esc(names.get(e['project_id'],'Inkorg'))
+            task_html=''.join(f'<div class="item"><div><div class="{"done" if e["done"] else ""}">{esc(e["title"])}</div><small>{label(e)}</small></div><form method="post" action="/toggle">{token}<input type="hidden" name="id" value="{e["id"]}"><button class="secondary">{"Återöppna" if e["done"] else "Klart"}</button></form></div>' for e in tasks)
+            note_html=''.join(f'<div class="item"><div><div class="note">{esc(e["title"])}</div><small>{label(e)}</small></div></div>' for e in notes)
+            project_html=''.join(f'<span class="project">{esc(n)}</span>' for n in names.values())
+            open_count=sum(not e['done'] for e in tasks)
+            return f'''<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Personal OS · Desk</title><style>{CSS}</style></head><body><main><header><div><div class="eyebrow">PERSONAL OS / LAB 0.2</div><h1>Din arbetsyta.</h1><p class="muted">{open_count} öppna uppgifter · {len(names)} projekt · {len(notes)} anteckningar</p></div><a class="action" href="/export">Exportera JSON</a></header><div class="layout"><section><div class="card"><h2>Fånga något</h2><form method="post" action="/capture">{token}<label for="kind">Typ</label><select name="kind" id="kind"><option value="task">Uppgift</option><option value="note">Anteckning</option></select><label for="text">Innehåll</label><textarea name="title" id="text" placeholder="Vad vill du komma ihåg?" required maxlength="4000"></textarea><label for="project">Projekt (valfritt)</label><select name="project_id" id="project">{options}</select><button>Spara</button></form></div><div class="card"><h2>Uppgifter</h2>{task_html or '<p class="muted">Inga uppgifter ännu.</p>'}</div></section><section><div class="card"><h2>Projekt</h2>{project_html or '<p class="muted">Skapa ditt första testprojekt.</p>'}<form method="post" action="/project">{token}<label for="pt">Nytt projekt</label><input id="pt" name="title" required maxlength="120" placeholder="Projektnamn"><button>Skapa projekt</button></form></div><div class="card"><h2>Anteckningar</h2>{note_html or '<p class="muted">Inga anteckningar ännu.</p>'}</div></section></div><p class="warning">Teknisk prototyp · Endast fiktiva data · Ingen AI eller extern kommunikation · Inte produktionsklar.</p></main></body></html>'''
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args): pass
+            def reply(self, body, status=200, typ='text/html; charset=utf-8', headers=None):
+                data=body.encode('utf-8'); self.send_response(status)
+                self.send_header('Content-Type',typ); self.send_header('Content-Length',str(len(data)))
+                self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff')
+                self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+                for k,v in (headers or {}).items(): self.send_header(k,v)
+                self.end_headers(); self.wfile.write(data)
+            def do_GET(self):
+                path=urlsplit(self.path).path
+                if path=='/': self.reply(page())
+                elif path=='/health': self.reply('ok',typ='text/plain')
+                elif path=='/export': self.reply(json.dumps(state(),ensure_ascii=False,indent=2),typ='application/json',headers={'Content-Disposition':'attachment; filename="personal-os-lab.json"'})
+                else: self.reply('Not found',404,'text/plain')
+            def do_POST(self):
+                path=urlsplit(self.path).path
+                if path not in ('/project','/capture','/toggle'): return self.reply('Not found',404,'text/plain')
+                try:
+                    if self.headers.get_content_type()!='application/x-www-form-urlencoded': raise ValueError()
+                    n=int(self.headers.get('Content-Length','0'))
+                    if not 0<n<=40000: raise ValueError()
+                    f=parse_qs(self.rfile.read(n).decode('utf-8'),keep_blank_values=True,max_num_fields=12)
+                    def field(k): return f.get(k,[''])[0]
+                    if not secrets.compare_digest(field('csrf'),TOKEN): return self.reply('Reload the page and try again.',403,'text/plain')
+                    with db() as c:
+                        if path=='/project':
+                            title=field('title').strip()
+                            if not 0<len(title)<=120: raise ValueError()
+                            c.execute('INSERT INTO projects(title,created) VALUES (?,?)',(title,now()))
+                        elif path=='/capture':
+                            title=field('title').strip(); kind=field('kind'); pid=field('project_id')
+                            if not 0<len(title)<=4000 or kind not in ('task','note'): raise ValueError()
+                            pid=int(pid) if pid else None
+                            c.execute('INSERT INTO entries(kind,title,project_id,created) VALUES (?,?,?,?)',(kind,title,pid,now()))
+                        else:
+                            ident=int(field('id'))
+                            if c.execute("UPDATE entries SET done=1-done WHERE id=? AND kind='task'",(ident,)).rowcount!=1: raise ValueError()
+                except (ValueError,UnicodeError,sqlite3.IntegrityError,TypeError): return self.reply('Invalid input. Go back and try again.',400,'text/plain')
+                self.send_response(303); self.send_header('Location','/'); self.send_header('Content-Length','0'); self.end_headers()
+
+        if __name__=='__main__':
+            init(); ThreadingHTTPServer((os.environ.get('POS_HOST','0.0.0.0'),int(os.environ.get('POS_PORT','3000'))),Handler).serve_forever()
+        PYAPP
+        exec python /tmp/pos-server.py
