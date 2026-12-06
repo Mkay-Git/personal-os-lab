@@ -14,3 +14,7 @@ dependencies: []
 path: ""
 defaultUsername: ""
 defaultPassword: ""
+website: https://github.com
+support: https://github.com
+gallery: []
+releaseNotes: "Initial Personal OS Lab release"
